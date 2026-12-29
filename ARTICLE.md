@@ -1,14 +1,36 @@
-# SERIALIZABLE Won't Save Your AI Agent
+# The Database Was Correct. The AI Agent Still Broke the Rule
 
-*Every tool call was a safe transaction. The rule still broke, 40 times out of 40.*
+*A practical demonstration of why transaction safety does not automatically extend across an AI agent's entire decision process.*
 
-I gave two AI agents one simple rule: **at least one server must stay in service.**
+[Source code](https://github.com/rush2212/agent-skew)
+
+Two AI agents were managing two web servers. Their only rule was simple: **at least one server must remain in service.**
+
+Every database operation was transactional. The rule still failed 40 out of 40 times.
 
 Each agent had to take a different server offline for patching. Each one checked the state first. Each one saw two servers running and decided it was safe.
 
 Then both servers went offline. No error, no failed transaction, and both agents reported "done".
 
-I ran this 40 times with Postgres and real LLM agents. It broke 40 times. Then I set every tool call to `SERIALIZABLE`, the strictest isolation level Postgres has. It still broke 40 times.
+I ran this 40 times with PostgreSQL and real LLM agents. It broke 40 times. Then I set every tool call to `SERIALIZABLE`, PostgreSQL's strongest standard transaction isolation level. It still broke 40 times.
+
+The problem was not that PostgreSQL had made a bad decision. The problem was that the database could only protect each transaction. It could not protect the gap between the agent's read and write while the model was thinking.
+
+## The setup
+
+The experiment has two agents, two tools, and one PostgreSQL database:
+
+```
+Agent A ─┐
+         ├──> tool call ───> PostgreSQL
+Agent B ─┘
+```
+
+The agents can list servers and take a server offline. The invariant is that at least one server must always remain in service.
+
+![Two agents create a write-skew race](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/write-skew-race.png)
+
+*Figure 1: Each agent makes a locally safe decision, but the combined result breaks the rule.*
 
 ## An old bug with a new home
 
@@ -41,7 +63,7 @@ This stops two agents from overwriting the *same* row. Here they write different
 
 **Broken: 40 of 40.**
 
-## Fix 2: SERIALIZABLE on every tool call
+## Fix 2: `SERIALIZABLE` on every tool call
 
 `SERIALIZABLE` does stop write skew, but only inside a transaction. In a typical agent, each tool call opens its own:
 
@@ -50,6 +72,10 @@ transaction 1: read the servers    commit
                (the model thinks)
 transaction 2: update one server   commit
 ```
+
+![The model thinks between independent transactions](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/transaction-boundary.png)
+
+*Figure 2: `SERIALIZABLE` cannot protect a read that was committed before the model made its decision.*
 
 By the time the write arrives, the read is finished and forgotten. The only thing connecting them is the model's context, and Postgres cannot see that. It sees two unrelated transactions, and there is nothing to reject.
 
@@ -118,17 +144,25 @@ def take_offline(name):
 
 It handles both bugs. Old facts do not matter, because the tool reads again. Bad judgement does not matter, because the tool can say no.
 
+The model may decide what it wants to do, but the tool must make the final safety decision.
+
+![The safe check-and-write pattern](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/safe-check-and-write.png)
+
+*Figure 3: The tool rechecks the invariant immediately before writing.*
+
 Retrying is cheap too. It repeats two SQL statements, not a conversation with a model.
 
 ## The trap: a check that passes your tests
 
 Do you really need `SERIALIZABLE` here? I tried the same check with Postgres's default isolation level. With real agents it also scored 0 of 40.
 
-Then I wrote a test that forces the bad timing, so both checks finish before either write starts. **It broke 50 of 50 times.** The `SERIALIZABLE` version, under the same forced timing, broke 0 of 50.
+Then I wrote a deterministic test that forces the bad timing, so both checks finish before either write starts. **It broke 50 of 50 times.** The `SERIALIZABLE` version, under the same forced timing, broke 0 of 50.
 
 The default version is not safe. Its gap is just too small to hit by luck, until the day you have enough traffic. If you test only by running agents and counting failures, you will ship this bug.
 
 ## All results
+
+These are results from this small demo, not production failure rates. The real-agent runs measure how the model and concurrency interact. The forced-timing runs use no model and make the database race deterministic.
 
 ```
 Design                            Real agents   Forced timing
@@ -155,6 +189,10 @@ Check in tool, SERIALIZABLE           0/40           0/50
 This is a small demo: one model, one prompt, one rule and two agents started at the same moment. That start makes a clash very likely, so do not read 40 of 40 as a production failure rate. Other models will make different judgement errors. The forced-timing results do not depend on a model at all.
 
 The fix also needs a database you control. If your tool calls an outside API that cannot check and write in one step, this exact approach is not available.
+
+## Why I built this demo
+
+AI agents make database concurrency easier to overlook. A model can read a correct state, spend several seconds reasoning, and then act on facts that are no longer true. I built this demo to make that failure visible and to test the fixes under both realistic and deterministic timing.
 
 ## Credit
 

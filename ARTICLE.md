@@ -152,6 +152,57 @@ The model may decide what it wants to do, but the tool must make the final safet
 
 Retrying is cheap too. It repeats two SQL statements, not a conversation with a model.
 
+## What this looks like in production
+
+The demo has two agents and two rows. A production system may have millions of users and thousands of concurrent commands. The principle stays the same, but the invariant needs an explicit owner.
+
+![Production system design](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/production-system-design.png)
+
+*Figure 4: Scale everything around the invariant. Keep the final check and write on one authoritative path.*
+
+A practical production design looks like this:
+
+1. **Keep the model outside the transaction.** The agent can reason, call read-only APIs, and take as long as it needs.
+2. **Send mutations to a stateless command service.** This service authenticates the request, applies rate limits, and owns the business rule.
+3. **Partition the invariant.** Instead of one global lock for every customer, define the smallest scope that must remain consistent: a tenant, server pool, account, or reservation group.
+4. **Store one aggregate row per scope.** Lock that row or update it atomically. This serializes only commands that can actually conflict.
+5. **Write the state and the idempotency record together.** A retry with the same request ID returns the original result instead of performing the action twice.
+6. **Publish side effects through an outbox.** Notifications, analytics, and cache invalidation happen after the state change without weakening the invariant.
+7. **Use replicas and caches for display, never for the final safety check.** The authoritative primary database must make that decision.
+
+For example, instead of counting every server on every request, keep an invariant row for each server pool:
+
+```sql
+BEGIN;
+
+-- Lock one aggregate row for this pool, not the whole database.
+SELECT in_service_count FROM server_pools
+WHERE id = $1 FOR UPDATE;
+
+-- In application code: if in_service_count <= 1, ROLLBACK and refuse.
+-- Otherwise update the selected server in the same transaction.
+UPDATE servers
+SET in_service = false
+WHERE pool_id = $1 AND name = $2 AND in_service = true;
+
+-- Run this only when the server update changed one row.
+UPDATE server_pools
+SET in_service_count = in_service_count - 1
+WHERE id = $1;
+
+-- Insert the request ID and result into an idempotency table here.
+-- Insert an outbox event here too.
+COMMIT;
+```
+
+The command service can run on many machines because it is stateless. The database work is still serialized, but only for commands targeting the same pool. Different tenants and pools can use different shards and proceed independently.
+
+The important scaling boundary is this:
+
+> Do not serialize all users. Serialize only the commands that share an invariant.
+
+For failures, retry serialization or deadlock errors with exponential backoff and a request deadline. Do not blindly retry every error, and do not hold a database transaction open while waiting for an LLM, an external API, or a human approval.
+
 ## The trap: a check that passes your tests
 
 Do you really need `SERIALIZABLE` here? I tried the same check with Postgres's default isolation level. With real agents it also scored 0 of 40.

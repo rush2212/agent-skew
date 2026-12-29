@@ -137,9 +137,58 @@ def write_safe_tool():
     image.save(OUT / "safe-check-and-write.png", optimize=True)
 
 
+def write_production():
+    image, draw = setup("Production design: scale the reads, protect the invariant", 1600, 1050)
+    draw.text((70, 118), "Millions of users can share the platform; each invariant is owned by one authoritative write path.", fill=MUTED, font=font(24))
+
+    rounded(draw, (90, 220, 360, 330), LIGHT_BLUE, BLUE, radius=22, width=3)
+    center(draw, (90, 235, 360, 300), "Web / mobile clients", INK, font(25, True))
+    rounded(draw, (90, 390, 360, 500), LIGHT_BLUE, BLUE, radius=22, width=3)
+    center(draw, (90, 405, 360, 470), "AI agents", INK, font(25, True))
+    arrow(draw, (360, 275), (500, 355), BLUE)
+    arrow(draw, (360, 445), (500, 395), BLUE)
+
+    rounded(draw, (500, 270, 820, 480), LIGHT_BLUE, BLUE, radius=24, width=4)
+    center(draw, (500, 295, 820, 345), "API + command layer", BLUE, font(27, True))
+    center(draw, (500, 355, 820, 410), "auth • rate limits", INK, font(22))
+    center(draw, (500, 410, 820, 465), "idempotency keys", INK, font(22))
+    arrow(draw, (820, 375), (970, 375), BLUE)
+
+    rounded(draw, (970, 190, 1510, 560), LIGHT_GREEN, GREEN, radius=28, width=5)
+    center(draw, (970, 215, 1510, 265), "Invariant command service", GREEN, font(28, True))
+    center(draw, (970, 275, 1510, 330), "short SERIALIZABLE transaction", INK, font(23, True))
+    rounded(draw, (1050, 355, 1430, 485), WHITE, GREEN, radius=20, width=3)
+    center(draw, (1050, 370, 1430, 420), "check rule", GREEN, font(24, True))
+    center(draw, (1050, 425, 1430, 475), "write state", GREEN, font(24, True))
+    label(draw, (1010, 510), "The only place allowed to change protected state", GREEN, font(20))
+
+    rounded(draw, (120, 670, 580, 900), LIGHT_BLUE, BLUE, radius=24, width=4)
+    center(draw, (120, 695, 580, 745), "Primary database", BLUE, font(27, True))
+    center(draw, (120, 770, 580, 825), "shard by tenant / resource group", INK, font(22))
+    center(draw, (120, 840, 580, 890), "authoritative writes", INK, font(22))
+    arrow(draw, (1120, 560), (350, 670), GREEN)
+
+    rounded(draw, (680, 670, 1020, 900), LIGHT_AMBER, AMBER, radius=24, width=4)
+    center(draw, (680, 695, 1020, 745), "Outbox", AMBER, font(27, True))
+    center(draw, (680, 775, 1020, 825), "transactional event", INK, font(22))
+    center(draw, (680, 840, 1020, 890), "reliable side effects", INK, font(22))
+    arrow(draw, (580, 790), (680, 790), AMBER)
+
+    rounded(draw, (1120, 670, 1510, 900), LIGHT_GREEN, GREEN, radius=24, width=4)
+    center(draw, (1120, 695, 1510, 745), "Read replicas + cache", GREEN, font(27, True))
+    center(draw, (1120, 775, 1510, 825), "dashboards / history", INK, font(22))
+    center(draw, (1120, 840, 1510, 890), "never used for the final check", RED, font(20, True))
+    arrow(draw, (820, 430), (1120, 730), GREEN)
+
+    rounded(draw, (240, 955, 1360, 1010), LIGHT_RED, RED, radius=18, width=3)
+    center(draw, (240, 955, 1360, 1010), "Scale horizontally outside the invariant; serialize only conflicting commands.", RED, font(23, True))
+    image.save(OUT / "production-system-design.png", optimize=True)
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     write_race()
     write_boundary()
     write_safe_tool()
+    write_production()
     print("created diagrams in", OUT)

@@ -1,0 +1,12 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: demo   # dummy data only, reachable from this computer only
+    ports: ["127.0.0.1:55439:5432"]
+    network_mode: bridge   # no private network needed
+    tmpfs: [/var/lib/postgresql/data]   # nothing is kept after "docker compose down"
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U postgres
+      interval: 1s
+      retries: 30

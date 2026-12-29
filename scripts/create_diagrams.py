@@ -185,10 +185,110 @@ def write_production():
     image.save(OUT / "production-system-design.png", optimize=True)
 
 
+def write_production_detailed():
+    image, draw = setup("Detailed production architecture for invariant-safe agents", 2000, 1350)
+    draw.text((70, 118), "Separate the slow reasoning path from the short, authoritative mutation path.", fill=MUTED, font=font(25))
+
+    # User and edge layer.
+    rounded(draw, (80, 220, 390, 350), LIGHT_BLUE, BLUE, radius=22, width=3)
+    center(draw, (80, 238, 390, 290), "Users + AI agents", BLUE, font(25, True))
+    center(draw, (80, 290, 390, 335), "web • mobile • API", INK, font(21))
+    rounded(draw, (500, 220, 850, 350), LIGHT_BLUE, BLUE, radius=22, width=3)
+    center(draw, (500, 238, 850, 290), "WAF / API gateway", BLUE, font(25, True))
+    center(draw, (500, 290, 850, 335), "TLS • auth • quotas", INK, font(21))
+    arrow(draw, (390, 285), (500, 285), BLUE)
+
+    # Slow path.
+    rounded(draw, (80, 430, 850, 650), LIGHT_AMBER, AMBER, radius=25, width=4)
+    center(draw, (80, 450, 850, 500), "Slow agent path — no database transaction", AMBER, font(27, True))
+    rounded(draw, (125, 535, 345, 615), WHITE, AMBER, radius=16, width=3)
+    center(draw, (125, 545, 345, 605), "LLM gateway", INK, font(22, True))
+    rounded(draw, (385, 535, 605, 615), WHITE, AMBER, radius=16, width=3)
+    center(draw, (385, 545, 605, 605), "agent loop", INK, font(22, True))
+    rounded(draw, (645, 535, 805, 615), WHITE, AMBER, radius=16, width=3)
+    center(draw, (645, 545, 805, 605), "tools", INK, font(22, True))
+    arrow(draw, (345, 575), (385, 575), AMBER, 4)
+    arrow(draw, (605, 575), (645, 575), AMBER, 4)
+    arrow(draw, (675, 350), (465, 430), AMBER)
+
+    # Command path.
+    rounded(draw, (950, 200, 1880, 650), LIGHT_GREEN, GREEN, radius=28, width=5)
+    center(draw, (950, 225, 1880, 280), "Fast command path — authoritative write", GREEN, font(29, True))
+    components = [
+        (1000, "command API", "schema validation"),
+        (1220, "idempotency", "request ID lookup"),
+        (1440, "invariant", "check + write"),
+        (1660, "audit", "result + trace"),
+    ]
+    for x, heading, body in components:
+        rounded(draw, (x, 360, x + 180, 500), WHITE, GREEN, radius=16, width=3)
+        center(draw, (x, 375, x + 180, 425), heading, GREEN, font(21, True))
+        center(draw, (x + 8, 435, x + 172, 485), body, INK, font(18))
+    for x in [1180, 1400, 1620]:
+        arrow(draw, (x, 430), (x + 40, 430), GREEN, 4)
+    arrow(draw, (850, 430), (950, 430), GREEN)
+
+    # Data plane.
+    rounded(draw, (80, 760, 1880, 1120), LIGHT_BLUE, BLUE, radius=28, width=5)
+    center(draw, (80, 785, 1880, 840), "Data plane — partition independent invariant scopes", BLUE, font(29, True))
+    shards = [
+        (140, "Shard A", "tenant / pool group 1", "primary + replicas"),
+        (650, "Shard B", "tenant / pool group 2", "primary + replicas"),
+        (1160, "Shard C", "tenant / pool group 3", "primary + replicas"),
+    ]
+    for x, name, scope, detail in shards:
+        rounded(draw, (x, 895, x + 400, 1055), WHITE, BLUE, radius=18, width=3)
+        center(draw, (x, 910, x + 400, 955), name, BLUE, font(24, True))
+        center(draw, (x, 960, x + 400, 1005), scope, INK, font(20))
+        center(draw, (x, 1010, x + 400, 1045), detail, INK, font(18))
+    rounded(draw, (1600, 895, 1815, 1055), WHITE, GREEN, radius=18, width=3)
+    center(draw, (1600, 910, 1815, 955), "cache", GREEN, font(23, True))
+    center(draw, (1600, 965, 1815, 1045), "reads only", INK, font(19))
+    arrow(draw, (1440, 650), (340, 760), BLUE)
+    arrow(draw, (1440, 650), (850, 760), BLUE)
+    arrow(draw, (1440, 650), (1360, 760), BLUE)
+    arrow(draw, (1440, 650), (1700, 760), GREEN)
+
+    # Async and observability strip.
+    rounded(draw, (80, 1170, 1880, 1280), LIGHT_AMBER, AMBER, radius=20, width=3)
+    center(draw, (110, 1185, 500, 1265), "Outbox → event bus → workers", AMBER, font(23, True))
+    center(draw, (650, 1185, 1050, 1265), "notifications • search • analytics", INK, font(21))
+    center(draw, (1190, 1185, 1790, 1265), "metrics • traces • audit logs", INK, font(21))
+    label(draw, (80, 1300), "Read replicas and caches may be eventually consistent. The invariant check always uses the selected primary shard.", RED, font(20, True))
+    image.save(OUT / "production-system-design-detailed.png", optimize=True)
+
+
+def write_request_lifecycle():
+    image, draw = setup("Production request lifecycle: one safe mutation", 2000, 1200)
+    draw.text((70, 118), "The LLM can be slow; the invariant transaction must be short, repeatable, and observable.", fill=MUTED, font=font(25))
+    columns = [(100, "Client / agent"), (540, "Command service"), (980, "Primary shard"), (1420, "Outbox workers")]
+    for x, title in columns:
+        draw.text((x + 35, 205), title, fill=BLUE if x < 900 else GREEN, font=font(25, True))
+        draw.line((x + 150, 260, x + 150, 1050), fill=LINE, width=4)
+    events = [
+        (300, 100, 540, "1. Send command + request_id", BLUE),
+        (410, 540, 980, "2. Route by tenant / pool", BLUE),
+        (520, 980, 1420, "3. Begin transaction", GREEN),
+        (630, 1420, 980, "4. Lock invariant row", GREEN),
+        (740, 980, 1420, "5. Validate + mutate", GREEN),
+        (850, 1420, 980, "6. Commit outbox event", AMBER),
+        (960, 980, 540, "7. Return result + trace ID", GREEN),
+    ]
+    for y, x1, x2, text, colour in events:
+        arrow(draw, (x1 + 150, y), (x2 + 150, y), colour, 5)
+        rounded(draw, (x1 + 165 if x2 > x1 else x2 + 165, y - 28, (x2 + 150 if x2 > x1 else x1 + 150) - 15, y + 28), WHITE, colour, radius=12, width=2)
+        label(draw, (min(x1, x2) + 180, y - 13), text, INK, font(19))
+    rounded(draw, (500, 1030, 1500, 1120), LIGHT_RED, RED, radius=18, width=3)
+    center(draw, (500, 1040, 1500, 1100), "Duplicate request → return saved result | serialization conflict → retry with backoff", RED, font(22, True))
+    image.save(OUT / "production-request-lifecycle.png", optimize=True)
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     write_race()
     write_boundary()
     write_safe_tool()
     write_production()
+    write_production_detailed()
+    write_request_lifecycle()
     print("created diagrams in", OUT)

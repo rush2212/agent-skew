@@ -160,6 +160,18 @@ The demo has two agents and two rows. A production system may have millions of u
 
 *Figure 4: Scale everything around the invariant. Keep the final check and write on one authoritative path.*
 
+For a more detailed view of the components and data flow:
+
+![Detailed production architecture for invariant-safe agents](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/production-system-design-detailed.png)
+
+*Figure 5: The slow LLM path is separated from the fast command path. Only the invariant command service can mutate protected state.*
+
+The request lifecycle is equally important:
+
+![Production request lifecycle](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/production-request-lifecycle.png)
+
+*Figure 6: Duplicate requests return their saved result; serialization conflicts retry with backoff.*
+
 A practical production design looks like this:
 
 1. **Keep the model outside the transaction.** The agent can reason, call read-only APIs, and take as long as it needs.

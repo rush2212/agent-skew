@@ -77,6 +77,12 @@ transaction 2: update one server   commit
 
 *Figure 2: `SERIALIZABLE` cannot protect a read that was committed before the model made its decision.*
 
+The key distinction is between the context remembered by the agent and the context protected by the database:
+
+![Tool context versus database transaction context](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/tool-context-vs-db-context.png)
+
+*Figure 3: The agent context spans multiple tool calls, while each database transaction ends at `COMMIT`.*
+
 By the time the write arrives, the read is finished and forgotten. The only thing connecting them is the model's context, and Postgres cannot see that. It sees two unrelated transactions, and there is nothing to reject.
 
 **Broken: 40 of 40.**
@@ -148,7 +154,7 @@ The model may decide what it wants to do, but the tool must make the final safet
 
 ![The safe check-and-write pattern](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/safe-check-and-write.png)
 
-*Figure 3: The tool rechecks the invariant immediately before writing.*
+*Figure 4: The tool rechecks the invariant immediately before writing.*
 
 Retrying is cheap too. It repeats two SQL statements, not a conversation with a model.
 
@@ -158,19 +164,25 @@ The demo has two agents and two rows. A production system may have millions of u
 
 ![Production system design](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/production-system-design.png)
 
-*Figure 4: Scale everything around the invariant. Keep the final check and write on one authoritative path.*
+*Figure 5: Scale everything around the invariant. Keep the final check and write on one authoritative path.*
 
 For a more detailed view of the components and data flow:
 
 ![Detailed production architecture for invariant-safe agents](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/production-system-design-detailed.png)
 
-*Figure 5: The slow LLM path is separated from the fast command path. Only the invariant command service can mutate protected state.*
+*Figure 6: The slow LLM path is separated from the fast command path. Only the invariant command service can mutate protected state.*
 
 The request lifecycle is equally important:
 
 ![Production request lifecycle](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/production-request-lifecycle.png)
 
-*Figure 6: Duplicate requests return their saved result; serialization conflicts retry with backoff.*
+*Figure 7: Duplicate requests return their saved result; serialization conflicts retry with backoff.*
+
+The database model should make the invariant visible rather than hiding it in an expensive query:
+
+![Database schema for an invariant-safe command](https://raw.githubusercontent.com/rush2212/agent-skew/master/assets/database-invariant-schema.png)
+
+*Figure 8: The pool aggregate row is locked while the server, idempotency record, and outbox event are updated.*
 
 A practical production design looks like this:
 

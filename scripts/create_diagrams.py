@@ -283,6 +283,112 @@ def write_request_lifecycle():
     image.save(OUT / "production-request-lifecycle.png", optimize=True)
 
 
+def write_context_boundaries():
+    image, draw = setup("Tool context and database context are different", 2000, 1250)
+    draw.text((70, 118), "The agent remembers the conversation; PostgreSQL only remembers an open transaction.", fill=MUTED, font=font(25))
+
+    # Left: agent/tool context.
+    rounded(draw, (80, 220, 920, 1080), LIGHT_BLUE, BLUE, radius=28, width=5)
+    center(draw, (80, 245, 920, 305), "AI agent + tool context", BLUE, font(30, True))
+    left_steps = [
+        ("A", "Prompt: keep one server online"),
+        ("B", "Tool result: web-1 and web-2 are up"),
+        ("C", "Model thinks for several seconds"),
+        ("D", "Tool call: take web-1 offline"),
+        ("E", "Tool result: success / refused"),
+    ]
+    y = 370
+    for letter, text in left_steps:
+        draw.ellipse((150, y, 205, y + 55), fill=BLUE)
+        center(draw, (150, y, 205, y + 55), letter, WHITE, font(24, True))
+        rounded(draw, (250, y - 8, 820, y + 63), WHITE, BLUE, radius=16, width=3)
+        center(draw, (250, y, 820, y + 55), text, INK, font(23))
+        if y < 730:
+            arrow(draw, (177, y + 55), (177, y + 105), BLUE, 4)
+        y += 125
+    rounded(draw, (170, 975, 830, 1060), LIGHT_AMBER, AMBER, radius=18, width=3)
+    center(draw, (170, 985, 830, 1050), "Context survives across tool calls", AMBER, font(23, True))
+
+    # Right: DB context.
+    rounded(draw, (1080, 220, 1920, 1080), LIGHT_GREEN, GREEN, radius=28, width=5)
+    center(draw, (1080, 245, 1920, 305), "PostgreSQL transaction context", GREEN, font(30, True))
+    draw.line((1500, 355, 1500, 950), fill=LINE, width=5)
+    rounded(draw, (1160, 380, 1450, 500), WHITE, GREEN, radius=16, width=3)
+    center(draw, (1160, 390, 1450, 490), "T1: read", GREEN, font(25, True))
+    rounded(draw, (1550, 380, 1840, 500), WHITE, GREEN, radius=16, width=3)
+    center(draw, (1550, 390, 1840, 490), "T1: COMMIT", GREEN, font(25, True))
+    arrow(draw, (1450, 440), (1550, 440), GREEN, 4)
+    rounded(draw, (1200, 585, 1800, 700), LIGHT_RED, RED, radius=18, width=3)
+    center(draw, (1200, 600, 1800, 680), "MODEL THINKS — no transaction is open", RED, font(24, True))
+    rounded(draw, (1160, 790, 1450, 910), WHITE, GREEN, radius=16, width=3)
+    center(draw, (1160, 800, 1450, 900), "T2: write", GREEN, font(25, True))
+    rounded(draw, (1550, 790, 1840, 910), WHITE, GREEN, radius=16, width=3)
+    center(draw, (1550, 800, 1840, 900), "T2: COMMIT", GREEN, font(25, True))
+    arrow(draw, (1450, 850), (1550, 850), GREEN, 4)
+    rounded(draw, (1150, 950, 1850, 1025), LIGHT_GREEN, GREEN, radius=15, width=3)
+    center(draw, (1150, 960, 1850, 1015), "Safe pattern: re-read + check + write inside T2", GREEN, font(22, True))
+    image.save(OUT / "tool-context-vs-db-context.png", optimize=True)
+
+
+def write_database_schema():
+    image, draw = setup("Database design: make the invariant explicit", 2000, 1250)
+    draw.text((70, 118), "The aggregate row is the lock and source of truth for one invariant scope.", fill=MUTED, font=font(25))
+
+    # Table helper.
+    def table(box, title, colour, rows):
+        rounded(draw, box, WHITE, colour, radius=18, width=4)
+        draw.rectangle((box[0], box[1], box[2], box[1] + 58), fill=colour)
+        center(draw, (box[0], box[1], box[2], box[1] + 58), title, WHITE, font(24, True))
+        y = box[1] + 78
+        for row in rows:
+            draw.text((box[0] + 25, y), row, fill=INK, font=font(20))
+            y += 42
+
+    table((100, 270, 710, 650), "server_pools", GREEN, [
+        "PK  id                UUID",
+        "    tenant_id          UUID",
+        "    in_service_count   INTEGER",
+        "    version             BIGINT",
+        "",
+        "LOCK THIS ROW",
+    ])
+    table((880, 270, 1490, 760), "servers", BLUE, [
+        "PK  id                UUID",
+        "    pool_id             UUID → pools.id",
+        "    name                TEXT",
+        "    in_service          BOOLEAN",
+        "    updated_at          TIMESTAMP",
+        "",
+        "INDEX (pool_id, in_service)",
+    ])
+    table((100, 820, 710, 1130), "idempotency_keys", AMBER, [
+        "PK  (scope, request_id)",
+        "    response_json       JSONB",
+        "    created_at          TIMESTAMP",
+        "",
+        "RETRY-SAFE COMMANDS",
+    ])
+    table((880, 860, 1490, 1130), "outbox_events", AMBER, [
+        "PK  id                BIGSERIAL",
+        "    aggregate_id       UUID",
+        "    event_type         TEXT",
+        "    payload             JSONB",
+        "    published_at        TIMESTAMP",
+    ])
+    arrow(draw, (710, 430), (880, 430), GREEN, 5)
+    arrow(draw, (405, 650), (405, 820), AMBER, 5)
+    arrow(draw, (1185, 760), (1185, 860), AMBER, 5)
+    rounded(draw, (1540, 300, 1910, 760), LIGHT_RED, RED, radius=22, width=4)
+    center(draw, (1540, 325, 1910, 385), "ONE TRANSACTION", RED, font(25, True))
+    center(draw, (1565, 425, 1885, 475), "1. Lock pool row", INK, font(21))
+    center(draw, (1565, 500, 1885, 550), "2. Check count", INK, font(21))
+    center(draw, (1565, 575, 1885, 625), "3. Update server", INK, font(21))
+    center(draw, (1565, 650, 1885, 700), "4. Record + commit", INK, font(21))
+    center(draw, (1540, 790, 1910, 835), "Cache and read replicas", RED, font(20, True))
+    center(draw, (1540, 835, 1910, 880), "stay outside this boundary", RED, font(20, True))
+    image.save(OUT / "database-invariant-schema.png", optimize=True)
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     write_race()
@@ -291,4 +397,6 @@ if __name__ == "__main__":
     write_production()
     write_production_detailed()
     write_request_lifecycle()
+    write_context_boundaries()
+    write_database_schema()
     print("created diagrams in", OUT)
